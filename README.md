@@ -26,7 +26,7 @@ This is an **in-app focus screen**, not an operating-system lock. It does not di
 
 ## Run the app
 
-1. Install the [Flutter SDK](https://docs.flutter.dev/get-started/install).
+1. Install Flutter 3.47 or newer from the [Flutter SDK setup guide](https://docs.flutter.dev/get-started/install).
 2. Open a terminal in the downloaded `study-focus-lock` folder and run:
 
    ```sh
