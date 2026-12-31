@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 void main() {
   runApp(const StudyFocusApp());
@@ -41,11 +42,13 @@ class FocusHomePage extends StatefulWidget {
   State<FocusHomePage> createState() => _FocusHomePageState();
 }
 
-class _FocusHomePageState extends State<FocusHomePage> {
+class _FocusHomePageState extends State<FocusHomePage>
+    with WidgetsBindingObserver {
   final _passcodeController = TextEditingController();
   final _confirmController = TextEditingController();
   int _selectedMinutes = 25;
   int _secondsRemaining = 0;
+  DateTime? _sessionEndsAt;
   String? _sessionPasscode;
   String? _setupError;
   bool _isActive = false;
@@ -53,11 +56,25 @@ class _FocusHomePageState extends State<FocusHomePage> {
   Timer? _timer;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _passcodeController.dispose();
     _confirmController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _isActive) {
+      _updateCountdown();
+    }
   }
 
   void _startSession() {
@@ -72,6 +89,8 @@ class _FocusHomePageState extends State<FocusHomePage> {
     }
 
     FocusScope.of(context).unfocus();
+    _timer?.cancel();
+    _sessionEndsAt = DateTime.now().add(Duration(minutes: _selectedMinutes));
     setState(() {
       _setupError = null;
       _sessionPasscode = passcode;
@@ -81,20 +100,37 @@ class _FocusHomePageState extends State<FocusHomePage> {
       _passcodeController.clear();
       _confirmController.clear();
     });
+    _timer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _updateCountdown(),
+    );
+  }
+
+  void _updateCountdown() {
+    final endsAt = _sessionEndsAt;
+    if (!mounted || !_isActive || endsAt == null) return;
+
+    final remainingDuration = endsAt.difference(DateTime.now());
+    if (remainingDuration <= Duration.zero) {
+      _finishSession(completed: true);
+      return;
+    }
+    final remaining =
+        (remainingDuration.inMilliseconds / Duration.millisecondsPerSecond)
+            .ceil();
+    if (remaining != _secondsRemaining) {
+      setState(() => _secondsRemaining = remaining);
+    }
+  }
+
+  void _finishSession({required bool completed}) {
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
-      if (_secondsRemaining <= 1) {
-        _timer?.cancel();
-        setState(() {
-          _secondsRemaining = 0;
-          _isActive = false;
-          _justCompleted = true;
-          _sessionPasscode = null;
-        });
-      } else {
-        setState(() => _secondsRemaining--);
-      }
+    setState(() {
+      _sessionEndsAt = null;
+      _sessionPasscode = null;
+      _secondsRemaining = 0;
+      _isActive = false;
+      _justCompleted = completed;
     });
   }
 
@@ -115,13 +151,7 @@ class _FocusHomePageState extends State<FocusHomePage> {
       return;
     }
 
-    _timer?.cancel();
-    setState(() {
-      _isActive = false;
-      _justCompleted = false;
-      _sessionPasscode = null;
-      _secondsRemaining = 0;
-    });
+    _finishSession(completed: false);
   }
 
   String get _timeLabel {
@@ -140,7 +170,9 @@ class _FocusHomePageState extends State<FocusHomePage> {
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 220),
+                duration: const Duration(milliseconds: 260),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
                 child: _isActive
                     ? _buildFocusSession()
                     : _buildSetupOrComplete(),
@@ -159,7 +191,11 @@ class _FocusHomePageState extends State<FocusHomePage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const SizedBox(height: 32),
-          const Icon(Icons.menu_book_rounded, size: 44, color: Color(0xFF5267D8)),
+          const Icon(
+            Icons.menu_book_rounded,
+            size: 44,
+            color: Color(0xFF5267D8),
+          ),
           const SizedBox(height: 16),
           Text(
             _justCompleted ? 'Session complete' : 'Make room to focus',
@@ -183,11 +219,13 @@ class _FocusHomePageState extends State<FocusHomePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('SESSION LENGTH',
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          letterSpacing: 1.2,
-                          color: Colors.black54,
-                        )),
+                Text(
+                  'SESSION LENGTH',
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        letterSpacing: 1.2,
+                        color: Colors.black54,
+                      ),
+                ),
                 const SizedBox(height: 14),
                 Wrap(
                   spacing: 10,
@@ -195,6 +233,7 @@ class _FocusHomePageState extends State<FocusHomePage> {
                     return ChoiceChip(
                       label: Text('$minutes min'),
                       selected: _selectedMinutes == minutes,
+                      tooltip: 'Select a $minutes minute session',
                       onSelected: (_) =>
                           setState(() => _selectedMinutes = minutes),
                     );
@@ -204,8 +243,11 @@ class _FocusHomePageState extends State<FocusHomePage> {
                 TextField(
                   controller: _passcodeController,
                   keyboardType: TextInputType.number,
+                  textInputAction: TextInputAction.next,
                   obscureText: true,
                   maxLength: 12,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  onChanged: (_) => _clearSetupError(),
                   decoration: const InputDecoration(
                     labelText: 'Create a passcode',
                     hintText: '4–12 digits',
@@ -217,8 +259,11 @@ class _FocusHomePageState extends State<FocusHomePage> {
                 TextField(
                   controller: _confirmController,
                   keyboardType: TextInputType.number,
+                  textInputAction: TextInputAction.done,
                   obscureText: true,
                   maxLength: 12,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  onChanged: (_) => _clearSetupError(),
                   onSubmitted: (_) => _startSession(),
                   decoration: const InputDecoration(
                     labelText: 'Confirm passcode',
@@ -228,9 +273,13 @@ class _FocusHomePageState extends State<FocusHomePage> {
                 ),
                 if (_setupError != null) ...[
                   const SizedBox(height: 12),
-                  Text(
-                    _setupError!,
-                    style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _setupError!,
+                      style:
+                          TextStyle(color: Theme.of(context).colorScheme.error),
+                    ),
                   ),
                 ],
                 const SizedBox(height: 20),
@@ -246,11 +295,13 @@ class _FocusHomePageState extends State<FocusHomePage> {
             ),
           ),
           const SizedBox(height: 16),
-          const Text(
-            'This focus screen only applies inside the app. Your device controls '
-            'remain available, and closing the app ends the session.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.black54, fontSize: 13),
+          const Semantics(
+            child: Text(
+              'This focus screen only applies inside the app. Your device controls '
+              'remain available, and closing the app ends the session.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.black54, fontSize: 13),
+            ),
           ),
         ],
       ),
@@ -258,51 +309,83 @@ class _FocusHomePageState extends State<FocusHomePage> {
   }
 
   Widget _buildFocusSession() {
-    return Column(
-      key: const ValueKey('focus'),
-      mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Icon(Icons.spa_outlined, size: 48, color: Color(0xFF5267D8)),
-        const SizedBox(height: 24),
-        Text(
-          'You’re in focus mode',
-          textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.w700,
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        key: const ValueKey('focus'),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Icon(Icons.spa_outlined,
+                  size: 48, color: Color(0xFF5267D8)),
+              const SizedBox(height: 24),
+              Text(
+                'You’re in focus mode',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
               ),
-        ),
-        const SizedBox(height: 10),
-        const Text(
-          'One thing at a time. You’ve got this.',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: Colors.black54),
-        ),
-        const SizedBox(height: 38),
-        Text(
-          _timeLabel,
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-            fontSize: 64,
-            fontWeight: FontWeight.w600,
-            fontFeatures: [FontFeature.tabularFigures()],
+              const SizedBox(height: 10),
+              const Text(
+                'One thing at a time. You’ve got this.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.black54),
+              ),
+              const SizedBox(height: 38),
+              Center(
+                child: SizedBox.square(
+                  dimension: 224,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      SizedBox.square(
+                        dimension: 224,
+                        child: CircularProgressIndicator(
+                          value: _secondsRemaining / (_selectedMinutes * 60),
+                          strokeWidth: 8,
+                          backgroundColor: Theme.of(context)
+                              .colorScheme
+                              .primary
+                              .withAlpha(30),
+                        ),
+                      ),
+                      Semantics(
+                        label: '$_secondsRemaining seconds remaining',
+                        child: Text(
+                          _timeLabel,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 56,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'of $_selectedMinutes minutes',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.black54),
+              ),
+              const SizedBox(height: 40),
+              OutlinedButton(
+                onPressed: _requestEarlyEnd,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(52),
+                ),
+                child: const Text('End session with passcode'),
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 12),
-        Text(
-          'of $_selectedMinutes minutes',
-          textAlign: TextAlign.center,
-          style: const TextStyle(color: Colors.black54),
-        ),
-        const SizedBox(height: 40),
-        OutlinedButton(
-          onPressed: _requestEarlyEnd,
-          child: const Padding(
-            padding: EdgeInsets.symmetric(vertical: 14),
-            child: Text('End session with passcode'),
-          ),
-        ),
-      ],
+      ),
     );
   }
 
@@ -313,6 +396,12 @@ class _FocusHomePageState extends State<FocusHomePage> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       child: Padding(padding: const EdgeInsets.all(22), child: child),
     );
+  }
+
+  void _clearSetupError() {
+    if (_setupError != null) {
+      setState(() => _setupError = null);
+    }
   }
 }
 
@@ -341,9 +430,12 @@ class _UnlockDialogState extends State<_UnlockDialog> {
         autofocus: true,
         keyboardType: TextInputType.number,
         obscureText: true,
+        maxLength: 12,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
         decoration: const InputDecoration(
           labelText: 'Enter your passcode',
           prefixIcon: Icon(Icons.lock_outline),
+          counterText: '',
         ),
         onSubmitted: (_) => Navigator.of(context).pop(_controller.text),
       ),

@@ -42,5 +42,8 @@ When the app opens, pick a session length, enter and confirm your passcode, and 
 ## Run the tests
 
 ```sh
+flutter analyze
 flutter test
 ```
+
+GitHub Actions runs both checks on pushes to `main` and on pull requests.
