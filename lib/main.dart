@@ -1,7 +1,6 @@
 import 'dart:async';
-import 'dart:ui' show FontFeature;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 void main() {
@@ -295,7 +294,7 @@ class _FocusHomePageState extends State<FocusHomePage>
             ),
           ),
           const SizedBox(height: 16),
-          const Semantics(
+          Semantics(
             child: Text(
               'This focus screen only applies inside the app. Your device controls '
               'remain available, and closing the app ends the session.',
