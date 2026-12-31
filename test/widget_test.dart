@@ -5,11 +5,7 @@ import 'package:study_focus_lock/main.dart';
 void main() {
   testWidgets('requires the correct passcode to end a session', (tester) async {
     await tester.pumpWidget(const StudyFocusApp());
-
-    await tester.enterText(find.byType(TextField).at(0), '2468');
-    await tester.enterText(find.byType(TextField).at(1), '2468');
-    await tester.tap(find.text('Start focus session'));
-    await tester.pump();
+    await _startSession(tester, '2468', '2468');
 
     expect(find.text('You’re in focus mode'), findsOneWidget);
     expect(find.text('25:00'), findsOneWidget);
@@ -35,10 +31,7 @@ void main() {
   testWidgets('completes a session when its countdown reaches zero',
       (tester) async {
     await tester.pumpWidget(const StudyFocusApp());
-    await tester.enterText(find.byType(TextField).at(0), '2468');
-    await tester.enterText(find.byType(TextField).at(1), '2468');
-    await tester.tap(find.text('Start focus session'));
-    await tester.pump();
+    await _startSession(tester, '2468', '2468');
 
     await tester.pump(const Duration(minutes: 25));
     await tester.pumpAndSettle();
@@ -49,13 +42,22 @@ void main() {
 
   testWidgets('rejects a mismatched passcode confirmation', (tester) async {
     await tester.pumpWidget(const StudyFocusApp());
-
-    await tester.enterText(find.byType(TextField).at(0), '2468');
-    await tester.enterText(find.byType(TextField).at(1), '1357');
-    await tester.tap(find.text('Start focus session'));
-    await tester.pump();
+    await _startSession(tester, '2468', '1357');
 
     expect(find.text('Those passcodes do not match.'), findsOneWidget);
     expect(find.text('You’re in focus mode'), findsNothing);
   });
+}
+
+Future<void> _startSession(
+  WidgetTester tester,
+  String passcode,
+  String confirmation,
+) async {
+  await tester.enterText(find.byType(TextField).at(0), passcode);
+  await tester.enterText(find.byType(TextField).at(1), confirmation);
+  final startButton = find.text('Start focus session');
+  await tester.ensureVisible(startButton);
+  await tester.tap(startButton);
+  await tester.pumpAndSettle();
 }
